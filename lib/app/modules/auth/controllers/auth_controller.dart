@@ -1,22 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:boilerplate/app/domain/usecases/login_usecase.dart';
-import 'package:boilerplate/core/helpers/toast_helper.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
-import 'package:boilerplate/core/services/session_service.dart';
-import 'package:boilerplate/core/services/storage_service.dart';
-import 'package:boilerplate/routes/app_routes.dart';
+
+import '../../../../core/helpers/toast_helper.dart';
+import '../../../../core/logger/app_logger.dart';
+import '../../../../core/services/session_service.dart';
+import '../../../../core/services/storage_service.dart';
+import '../../../../routes/app_routes.dart';
+import '../../../domain/usecases/login_usecase.dart';
 
 class AuthController extends GetxController {
   final LoginUseCase _loginUseCase;
   final StorageService _storageService;
   final SessionService _sessionService;
 
-  AuthController(this._loginUseCase, this._storageService, this._sessionService);
+  AuthController(
+    this._loginUseCase,
+    this._storageService,
+    this._sessionService,
+  );
 
   final usernameController = TextEditingController();
   final passwordController = TextEditingController();
   final isLoading = false.obs;
+  final isPasswordHidden = true.obs;
+
+  void togglePasswordVisibility() => isPasswordHidden.toggle();
 
   @override
   void onClose() {
@@ -26,13 +34,14 @@ class AuthController extends GetxController {
   }
 
   Future<void> login() async {
+    if (isLoading.value) return;
     if (usernameController.text.isEmpty || passwordController.text.isEmpty) {
       AppLogger.w(
         'Login blocked because credentials are incomplete',
         tag: 'AuthController',
         data: {'username': AppLogger.mask(usernameController.text)},
       );
-      await ToastHelper.showError('Please enter username and password');
+      ToastHelper.showError('Please enter username and password');
       return;
     }
 
@@ -42,32 +51,37 @@ class AuthController extends GetxController {
       data: {'username': AppLogger.mask(usernameController.text)},
     );
     isLoading.value = true;
-    final result = await _loginUseCase.execute(usernameController.text, passwordController.text);
-    isLoading.value = false;
+    try {
+      final result = await _loginUseCase.execute(
+        usernameController.text,
+        passwordController.text,
+      );
 
-    result.fold(
-      (failure) async {
-        AppLogger.w('Login failed', tag: 'AuthController', data: {'message': failure.message});
-        await ToastHelper.showError(failure.message);
-      },
-      (user) async {
-        AppLogger.i('Login succeeded', tag: 'AuthController', data: {'username': AppLogger.mask(user.username)});
-        
-        final hasAccessToken = user.accessToken != null && user.accessToken!.isNotEmpty;
-        final hasRefreshToken = user.refreshToken != null && user.refreshToken!.isNotEmpty;
-        
-        if (hasAccessToken || hasRefreshToken) {
-          AppLogger.d('Persisting auth tokens after login', tag: 'AuthController');
-          await _storageService.saveAuthTokens(
-            accessToken: user.accessToken,
-            refreshToken: user.refreshToken,
+      await result.fold<Future<void>>(
+        (failure) async {
+          AppLogger.w(
+            'Login failed',
+            tag: 'AuthController',
+            data: {'failureType': failure.runtimeType.toString()},
           );
-        }
-        await _storageService.saveCurrentUser(user);
-        _sessionService.setCurrentUser(user);
-        await ToastHelper.showSuccess('Welcome ${user.username}');
-        await Get.offAllNamed(AppRoutes.home);
-      },
-    );
+          ToastHelper.showError(failure.message);
+        },
+        (user) async {
+          AppLogger.i('Login succeeded', tag: 'AuthController');
+          try {
+            await _storageService.saveSession(user);
+          } catch (_) {
+            ToastHelper.showError('Sesi tidak dapat disimpan.');
+            return;
+          }
+          _sessionService.setCurrentUser(user);
+          ToastHelper.showSuccess('Welcome ${user.username}');
+          // Future navigasi baru selesai saat halaman di-pop; jangan di-await.
+          Get.offAllNamed(AppRoutes.home);
+        },
+      );
+    } finally {
+      isLoading.value = false;
+    }
   }
 }

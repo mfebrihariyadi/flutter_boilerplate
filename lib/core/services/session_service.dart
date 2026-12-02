@@ -1,9 +1,10 @@
 import 'package:get/get.dart';
-import 'package:boilerplate/app/domain/entities/user_entity.dart';
-import 'package:boilerplate/app/domain/usecases/get_current_user_usecase.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
-import 'package:boilerplate/core/services/storage_service.dart';
-import 'package:boilerplate/routes/app_routes.dart';
+
+import '../../app/domain/entities/user_entity.dart';
+import '../../app/domain/usecases/get_current_user_usecase.dart';
+import '../../routes/app_routes.dart';
+import '../logger/app_logger.dart';
+import 'storage_service.dart';
 
 class SessionService extends GetxService {
   final StorageService _storageService;
@@ -47,7 +48,7 @@ class SessionService extends GetxService {
         AppLogger.w(
           'Stored session is invalid',
           tag: 'SessionService',
-          data: {'message': failure.message},
+          data: {'failureType': failure.runtimeType.toString()},
         );
         await clearSession();
         return null;
@@ -56,10 +57,8 @@ class SessionService extends GetxService {
         AppLogger.i(
           'Stored session validated successfully',
           tag: 'SessionService',
-          data: {'username': AppLogger.mask(user.username)},
         );
-        currentUser.value = user;
-        await _storageService.saveCurrentUser(user);
+        await updateCurrentUser(user);
         return user;
       },
     );
@@ -74,12 +73,20 @@ class SessionService extends GetxService {
   Future<void> _handleSplashRedirect() async {
     final route = await resolveStartupRoute();
     if (Get.currentRoute != route) {
-      await Get.offAllNamed(route);
+      // Future navigasi baru selesai saat halaman tujuan di-pop, jadi tidak
+      // di-await agar redirect tidak menggantung.
+      Get.offAllNamed(route);
     }
   }
 
   void setCurrentUser(UserEntity? user) {
     currentUser.value = user;
+  }
+
+  /// Memperbarui profil di memori dan storage tanpa menyentuh token.
+  Future<void> updateCurrentUser(UserEntity user) async {
+    currentUser.value = user;
+    await _storageService.saveCurrentUser(user);
   }
 
   Future<void> clearSession() async {
@@ -89,7 +96,22 @@ class SessionService extends GetxService {
 
   Future<void> logout() async {
     AppLogger.i('Logging out current user', tag: 'SessionService');
-    await clearSession();
-    await Get.offAllNamed(AppRoutes.login);
+    await _endSession();
+  }
+
+  /// Dipanggil [AuthInterceptor] saat token tidak lagi valid.
+  Future<void> handleUnauthorized() async {
+    AppLogger.w('Session expired, redirecting to login', tag: 'SessionService');
+    await _endSession();
+  }
+
+  Future<void> _endSession() async {
+    try {
+      await clearSession();
+    } finally {
+      if (Get.currentRoute != AppRoutes.login) {
+        Get.offAllNamed(AppRoutes.login);
+      }
+    }
   }
 }

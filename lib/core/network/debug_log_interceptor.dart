@@ -1,21 +1,23 @@
 import 'package:dio/dio.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
 
+import '../logger/app_logger.dart';
+
+/// Log HTTP untuk mode debug. Header, body, dan nilai query tidak pernah
+/// dicatat karena dapat memuat kredensial atau data pribadi.
 class DebugLogInterceptor extends Interceptor {
+  static const _methods = {
+    'GET',
+    'POST',
+    'PUT',
+    'PATCH',
+    'DELETE',
+    'HEAD',
+    'OPTIONS',
+  };
+
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
-    AppLogger.d(
-      'HTTP request',
-      tag: 'HTTP',
-      data: {
-        'method': options.method,
-        'path': options.path,
-        'query': options.queryParameters,
-        'headers': Map<String, dynamic>.from(options.headers),
-        'body': options.data,
-      },
-    );
-
+    AppLogger.d('HTTP request', tag: 'HTTP', data: _describe(options));
     super.onRequest(options, handler);
   }
 
@@ -25,13 +27,10 @@ class DebugLogInterceptor extends Interceptor {
       'HTTP response',
       tag: 'HTTP',
       data: {
-        'method': response.requestOptions.method,
-        'path': response.requestOptions.path,
+        ..._describe(response.requestOptions),
         'statusCode': response.statusCode,
-        'body': response.data,
       },
     );
-
     super.onResponse(response, handler);
   }
 
@@ -40,16 +39,22 @@ class DebugLogInterceptor extends Interceptor {
     AppLogger.e(
       'HTTP error',
       tag: 'HTTP',
-      error: err,
-      stackTrace: err.stackTrace,
       data: {
-        'method': err.requestOptions.method,
-        'path': err.requestOptions.path,
+        ..._describe(err.requestOptions),
         'statusCode': err.response?.statusCode,
-        'response': err.response?.data,
+        'errorType': err.type.name,
       },
     );
-
     super.onError(err, handler);
+  }
+
+  static Map<String, Object?> _describe(RequestOptions options) {
+    final method = options.method.toUpperCase();
+    return {
+      'method': _methods.contains(method) ? method : 'OTHER',
+      'path': options.uri.path,
+      // Hanya nama parameter, nilainya bisa berisi teks bebas.
+      'queryKeys': options.uri.queryParameters.keys.toList(growable: false),
+    };
   }
 }

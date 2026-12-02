@@ -1,11 +1,12 @@
 import 'package:dartz/dartz.dart';
 import 'package:dio/dio.dart';
-import 'package:boilerplate/app/domain/entities/auth_tokens_entity.dart';
-import 'package:boilerplate/core/errors/failures.dart';
-import 'package:boilerplate/app/domain/entities/user_entity.dart';
-import 'package:boilerplate/app/domain/repositories/auth_repository.dart';
-import 'package:boilerplate/app/data/datasources/auth_remote_datasource.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
+
+import '../../../core/errors/failures.dart';
+import '../../../core/logger/app_logger.dart';
+import '../../domain/entities/auth_tokens_entity.dart';
+import '../../domain/entities/user_entity.dart';
+import '../../domain/repositories/auth_repository.dart';
+import '../datasources/auth_remote_datasource.dart';
 
 class AuthRepositoryImpl implements AuthRepository {
   final AuthRemoteDatasource remoteDatasource;
@@ -13,129 +14,106 @@ class AuthRepositoryImpl implements AuthRepository {
   AuthRepositoryImpl(this.remoteDatasource);
 
   @override
-  Future<Either<Failure, UserEntity>> login(
-    String username,
-    String password,
-  ) async {
-    try {
-      AppLogger.d(
-        'Executing login through repository',
-        tag: 'AuthRepository',
-        data: {'username': AppLogger.mask(username)},
-      );
-      final userModel = await remoteDatasource.login(username, password);
-      AppLogger.i(
-        'Repository login completed successfully',
-        tag: 'AuthRepository',
-        data: {'username': AppLogger.mask(userModel.username)},
-      );
-      return Right(userModel);
-    } on DioException catch (e) {
-      AppLogger.w(
-        'Repository login failed with DioException',
-        tag: 'AuthRepository',
-        data: {
-          'statusCode': e.response?.statusCode,
-          'path': e.requestOptions.path,
-        },
-      );
-      return Left(_mapDioFailure(e));
-    } catch (e, stackTrace) {
-      AppLogger.e(
-        'Repository login failed unexpectedly',
-        tag: 'AuthRepository',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      return Left(UnknownFailure(e.toString()));
-    }
-  }
+  Future<Either<Failure, UserEntity>> login(String username, String password) =>
+      _execute('login', () => remoteDatasource.login(username, password));
 
   @override
-  Future<Either<Failure, UserEntity>> getCurrentUser() async {
-    try {
-      AppLogger.d('Fetching current user from repository', tag: 'AuthRepository');
-      final userModel = await remoteDatasource.getCurrentUser();
-      AppLogger.i('Fetched current user successfully', tag: 'AuthRepository');
-      return Right(userModel);
-    } on DioException catch (e) {
-      AppLogger.w(
-        'Get current user failed with DioException',
-        tag: 'AuthRepository',
-        data: {
-          'statusCode': e.response?.statusCode,
-          'path': e.requestOptions.path,
-        },
-      );
-      return Left(_mapDioFailure(e));
-    } catch (e, stackTrace) {
-      AppLogger.e(
-        'Get current user failed unexpectedly',
-        tag: 'AuthRepository',
-        error: e,
-        stackTrace: stackTrace,
-      );
-      return Left(UnknownFailure(e.toString()));
-    }
-  }
+  Future<Either<Failure, UserEntity>> getCurrentUser() =>
+      _execute('getCurrentUser', remoteDatasource.getCurrentUser);
 
   @override
   Future<Either<Failure, AuthTokensEntity>> refreshToken({
     String? refreshToken,
     int? expiresInMins,
-  }) async {
+  }) => _execute(
+    'refreshToken',
+    () => remoteDatasource.refreshToken(
+      refreshToken: refreshToken,
+      expiresInMins: expiresInMins,
+    ),
+  );
+
+  Future<Either<Failure, T>> _execute<T>(
+    String operation,
+    Future<T> Function() call,
+  ) async {
     try {
-      AppLogger.d(
-        'Refreshing token through repository',
-        tag: 'AuthRepository',
-        data: {'refreshToken': refreshToken, 'expiresInMins': expiresInMins},
-      );
-      final tokens = await remoteDatasource.refreshToken(
-        refreshToken: refreshToken,
-        expiresInMins: expiresInMins,
-      );
-      AppLogger.i('Repository token refresh succeeded', tag: 'AuthRepository');
-      return Right(tokens);
-    } on DioException catch (e) {
+      return Right(await call());
+    } on DioException catch (exception) {
+      final failure = mapDioFailure(exception);
       AppLogger.w(
-        'Repository token refresh failed with DioException',
+        'Repository operation failed',
         tag: 'AuthRepository',
         data: {
-          'statusCode': e.response?.statusCode,
-          'path': e.requestOptions.path,
+          'operation': operation,
+          'failureType': failure.runtimeType.toString(),
+          'statusCode': exception.response?.statusCode,
         },
       );
-      return Left(_mapDioFailure(e));
-    } catch (e, stackTrace) {
+      return Left(failure);
+    } on FormatException {
+      return Left(InvalidResponseFailure());
+    } on TypeError {
+      return Left(InvalidResponseFailure());
+    } catch (error, stackTrace) {
       AppLogger.e(
-        'Repository token refresh failed unexpectedly',
+        'Repository operation failed unexpectedly',
         tag: 'AuthRepository',
-        error: e,
+        error: error,
         stackTrace: stackTrace,
+        data: {'operation': operation},
       );
-      return Left(UnknownFailure(e.toString()));
+      return Left(UnknownFailure('Terjadi kesalahan. Silakan coba lagi.'));
     }
   }
 
-  Failure _mapDioFailure(DioException exception) {
-    AppLogger.d(
-      'Mapping DioException to Failure',
-      tag: 'AuthRepository',
-      data: {
-        'statusCode': exception.response?.statusCode,
-        'path': exception.requestOptions.path,
-        'response': exception.response?.data,
-      },
-    );
+  /// Memetakan error Dio ke [Failure]. Format error DummyJSON:
+  /// `{"message": "..."}`; field `code` dan `errors` dibaca bila ada.
+  static Failure mapDioFailure(DioException exception) {
+    if (exception.error is FormatException) return InvalidResponseFailure();
 
-    if (exception.response != null && exception.response?.statusCode != null) {
-      final data = exception.response?.data;
-      if (data is Map<String, dynamic>) {
-        return ServerFailure(data['message']?.toString() ?? 'Server Error');
+    final response = exception.response;
+    if (response != null) {
+      final data = response.data;
+      final errors = <String, List<String>>{};
+      if (data is Map && data['errors'] is Map) {
+        for (final entry in (data['errors'] as Map).entries) {
+          final value = entry.value;
+          if (entry.key is String &&
+              value is List &&
+              value.every((item) => item is String)) {
+            errors[entry.key as String] = List<String>.unmodifiable(value);
+          }
+        }
       }
-      return ServerFailure('Server Error');
+      return ApiFailure(
+        message: data is Map && data['message'] is String
+            ? data['message'] as String
+            : 'Terjadi kesalahan pada server.',
+        code: data is Map && data['code'] is String
+            ? data['code'] as String
+            : null,
+        statusCode: response.statusCode,
+        errors: Map.unmodifiable(errors),
+        retryAfter: response.headers.value('retry-after'),
+      );
     }
 
-    return NetworkFailure();
+    final isTimeout =
+        exception.type == DioExceptionType.connectionTimeout ||
+        exception.type == DioExceptionType.sendTimeout ||
+        exception.type == DioExceptionType.receiveTimeout;
+    if (isTimeout || exception.type == DioExceptionType.connectionError) {
+      return NetworkFailure(
+        isTimeout
+            ? 'Koneksi ke server melewati batas waktu.'
+            : 'Tidak dapat terhubung ke server.',
+        isTimeout,
+      );
+    }
+
+    return UnknownFailure(
+      'Permintaan tidak dapat diselesaikan. Silakan coba lagi.',
+    );
   }
 }

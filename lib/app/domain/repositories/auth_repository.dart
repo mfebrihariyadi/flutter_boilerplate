@@ -1,7 +1,8 @@
 import 'package:dartz/dartz.dart';
-import 'package:boilerplate/app/domain/entities/auth_tokens_entity.dart';
-import 'package:boilerplate/core/errors/failures.dart';
-import 'package:boilerplate/app/domain/entities/user_entity.dart';
+
+import '../../../core/errors/failures.dart';
+import '../entities/auth_tokens_entity.dart';
+import '../entities/user_entity.dart';
 
 abstract class AuthRepository {
   Future<Either<Failure, UserEntity>> login(String username, String password);

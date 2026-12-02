@@ -1,20 +1,22 @@
 import 'package:flutter/material.dart';
-import 'package:fluttertoast/fluttertoast.dart';
+import 'package:toastification/toastification.dart';
 
 enum ToastType { success, error, info }
 
 class ToastHelper {
   ToastHelper._();
 
-  static Future<bool?> show({
+  static ToastificationItem? _currentToast;
+
+  static ToastificationItem? show({
     required String message,
     String? title,
     ToastType type = ToastType.info,
-    Toast toastLength = Toast.LENGTH_SHORT,
-  }) async {
+    Duration duration = const Duration(seconds: 2),
+  }) {
     final trimmedMessage = message.trim();
     if (trimmedMessage.isEmpty) {
-      return false;
+      return null;
     }
 
     final trimmedTitle = title?.trim();
@@ -22,29 +24,55 @@ class ToastHelper {
         ? trimmedMessage
         : '$trimmedTitle: $trimmedMessage';
 
-    await Fluttertoast.cancel();
+    final previousToast = _currentToast;
+    if (previousToast != null) {
+      toastification.dismiss(previousToast, showRemoveAnimation: false);
+    }
 
-    return Fluttertoast.showToast(
-      msg: formattedMessage,
-      toastLength: toastLength,
-      gravity: ToastGravity.BOTTOM,
-      timeInSecForIosWeb: 2,
+    final toast = toastification.show(
+      title: Text(formattedMessage, style: const TextStyle(fontSize: 14)),
+      type: switch (type) {
+        ToastType.success => ToastificationType.success,
+        ToastType.error => ToastificationType.error,
+        ToastType.info => ToastificationType.info,
+      },
+      style: ToastificationStyle.simple,
+      alignment: Alignment.bottomCenter,
+      autoCloseDuration: duration,
       backgroundColor: _backgroundColor(type),
-      textColor: Colors.white,
-      fontSize: 14,
+      foregroundColor: Colors.white,
+      closeButton: const ToastCloseButton(showType: CloseButtonShowType.none),
+      dragToClose: false,
+      pauseOnHover: false,
     );
+    _currentToast = toast;
+
+    // Toastification inserts items after the frame, including superseded ones.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_currentToast != toast) {
+        toastification.dismiss(toast, showRemoveAnimation: false);
+      }
+    });
+
+    return toast;
   }
 
-  static Future<bool?> showSuccess(String message, {String title = 'Success'}) {
-    return show(message: message, type: ToastType.success);
+  static ToastificationItem? showSuccess(
+    String message, {
+    String title = 'Success',
+  }) {
+    return show(message: message, title: title, type: ToastType.success);
   }
 
-  static Future<bool?> showError(String message, {String title = 'Error'}) {
-    return show(message: message, type: ToastType.error);
+  static ToastificationItem? showError(
+    String message, {
+    String title = 'Error',
+  }) {
+    return show(message: message, title: title, type: ToastType.error);
   }
 
-  static Future<bool?> showInfo(String message, {String title = 'Info'}) {
-    return show(message: message, type: ToastType.info);
+  static ToastificationItem? showInfo(String message, {String title = 'Info'}) {
+    return show(message: message, title: title, type: ToastType.info);
   }
 
   static Color _backgroundColor(ToastType type) {

@@ -1,4 +1,4 @@
-import 'package:boilerplate/app/domain/entities/user_entity.dart';
+import '../../domain/entities/user_entity.dart';
 
 class UserModel extends UserEntity {
   UserModel({
@@ -50,8 +50,6 @@ class UserModel extends UserEntity {
       'lastName': lastName,
       'gender': gender,
       'image': image,
-      'accessToken': accessToken,
-      'refreshToken': refreshToken,
     };
   }
 }

@@ -51,3 +51,7 @@ app.*.map.json
 # FVM Version Cache
 .fvm/
 .vscode/templates
+
+# Environment (salin dari env/*.json.example)
+env/*.json
+!env/*.json.example

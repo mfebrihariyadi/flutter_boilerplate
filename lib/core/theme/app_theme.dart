@@ -9,13 +9,8 @@ class AppTheme {
         seedColor: Colors.blueAccent,
         brightness: Brightness.light,
       ),
-      textTheme: GoogleFonts.gabaritoTextTheme(
-        ThemeData.light().textTheme,
-      ),
-      appBarTheme: const AppBarTheme(
-        centerTitle: true,
-        elevation: 0,
-      ),
+      textTheme: GoogleFonts.gabaritoTextTheme(ThemeData.light().textTheme),
+      appBarTheme: const AppBarTheme(centerTitle: true, elevation: 0),
     );
   }
 
@@ -26,13 +21,8 @@ class AppTheme {
         seedColor: Colors.blueAccent,
         brightness: Brightness.dark,
       ),
-      textTheme: GoogleFonts.gabaritoTextTheme(
-        ThemeData.dark().textTheme,
-      ),
-      appBarTheme: const AppBarTheme(
-        centerTitle: true,
-        elevation: 0,
-      ),
+      textTheme: GoogleFonts.gabaritoTextTheme(ThemeData.dark().textTheme),
+      appBarTheme: const AppBarTheme(centerTitle: true, elevation: 0),
     );
   }
 }

@@ -35,32 +35,17 @@ class AppLogger {
   }) {
     _logger.e(
       _formatMessage(tag: tag, message: message, data: data),
-      error: error,
+      // Pesan exception dan stack trace bisa memuat data request.
+      error: error == null ? null : '<redacted:${error.runtimeType}>',
       stackTrace: stackTrace,
     );
   }
 
-  static String mask(
-    String? value, {
-    int visibleStart = 4,
-    int visibleEnd = 2,
-  }) {
-    if (value == null) {
-      return 'null';
-    }
-
-    final trimmedValue = value.trim();
-    if (trimmedValue.isEmpty) {
-      return '<empty>';
-    }
-
-    if (trimmedValue.length <= visibleStart + visibleEnd) {
-      return '${trimmedValue.substring(0, 1)}***';
-    }
-
-    final start = trimmedValue.substring(0, visibleStart);
-    final end = trimmedValue.substring(trimmedValue.length - visibleEnd);
-    return '$start...$end';
+  /// Menyamarkan nilai sensitif. Nilai asli tidak pernah ditampilkan.
+  static String mask(String? value) {
+    if (value == null) return 'null';
+    if (value.trim().isEmpty) return '<empty>';
+    return '<redacted>';
   }
 
   static String tokenState(String? token) {
@@ -72,12 +57,12 @@ class AppLogger {
       return 'empty';
     }
 
-    return 'available(${mask(token)})';
+    return 'available';
   }
 
   static Object? sanitizeValue(Object? value, {String? key}) {
     if (_isSensitiveKey(key)) {
-      return _redact(value);
+      return '<redacted>';
     }
 
     if (value is Map) {
@@ -94,7 +79,12 @@ class AppLogger {
       return value.map((item) => sanitizeValue(item)).toList(growable: false);
     }
 
-    return value;
+    if (value == null || value is String || value is num || value is bool) {
+      return value;
+    }
+
+    // Objek arbitrer bisa membocorkan kredensial/profil lewat toString().
+    return '<redacted:${value.runtimeType}>';
   }
 
   static String _formatMessage({
@@ -116,16 +106,30 @@ class AppLogger {
       return false;
     }
 
-    final normalizedKey = key.toLowerCase();
-    return normalizedKey.contains('password') ||
-        normalizedKey.contains('token') ||
-        normalizedKey.contains('authorization') ||
-        normalizedKey.contains('secret') ||
-        normalizedKey.contains('cookie');
-  }
-
-  static String _redact(Object? value) {
-    final text = value?.toString();
-    return '<redacted:${mask(text)}>';
+    final normalizedKey = key.toLowerCase().replaceAll(RegExp('[^a-z0-9]'), '');
+    const sensitiveFragments = [
+      'password',
+      'token',
+      'authorization',
+      'secret',
+      'cookie',
+      'credential',
+      'apikey',
+      'email',
+      'phone',
+      'address',
+    ];
+    const sensitiveKeys = {
+      'username',
+      'name',
+      'firstname',
+      'lastname',
+      'fullname',
+      'user',
+      'profile',
+      'image',
+    };
+    return sensitiveFragments.any(normalizedKey.contains) ||
+        sensitiveKeys.contains(normalizedKey);
   }
 }

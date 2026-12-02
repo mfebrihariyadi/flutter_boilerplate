@@ -1,6 +1,7 @@
 import 'package:get/get.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
-import 'package:boilerplate/core/services/storage_service.dart';
+
+import '../logger/app_logger.dart';
+import '../services/storage_service.dart';
 
 class AppBinding {
   AppBinding._();

@@ -1,130 +1,104 @@
 import 'package:get/get.dart';
 import 'package:get_storage/get_storage.dart';
-import 'package:boilerplate/app/data/models/user_model.dart';
-import 'package:boilerplate/app/domain/entities/user_entity.dart';
-import 'package:boilerplate/core/constants/app_constant.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
+
+import '../../app/data/models/user_model.dart';
+import '../../app/domain/entities/user_entity.dart';
+import '../constants/app_constant.dart';
+import '../logger/app_logger.dart';
 
 class StorageService extends GetxService {
+  /// Box opsional untuk pengujian; default memakai [GetStorage] global.
+  final GetStorage? storage;
   late GetStorage _box;
+
+  StorageService({this.storage});
 
   static const String _accessTokenKey = 'ACCESS_TOKEN';
   static const String _refreshTokenKey = 'REFRESH_TOKEN';
   static const String _currentUserKey = 'CURRENT_USER';
 
   Future<StorageService> init() async {
-    await GetStorage.init();
-    _box = GetStorage();
+    if (storage == null) await GetStorage.init();
+    _box = storage ?? GetStorage();
+    await _scrubTokensFromStoredUser();
     AppLogger.i('Local storage initialized', tag: 'Storage');
     return this;
   }
 
-  Future<void> saveAccessToken(String token) async {
-    AppLogger.d('Saving access token', tag: 'Storage', data: {'token': token});
-    await _box.write(_accessTokenKey, token);
+  /// Menyimpan token dan profil hasil login sebagai satu kesatuan.
+  /// Bila salah satu penulisan gagal, sesi dibersihkan agar tidak setengah jadi.
+  Future<void> saveSession(UserEntity user) async {
+    final accessToken = user.accessToken;
+    if (AuthConfig.requiresAccessTokenInResponse &&
+        (accessToken == null || accessToken.trim().isEmpty)) {
+      throw ArgumentError('Access token tidak boleh kosong.');
+    }
+    try {
+      await saveCurrentUser(user);
+      await saveAuthTokens(
+        accessToken: accessToken,
+        refreshToken: user.refreshToken,
+      );
+    } catch (_) {
+      await clearSession();
+      rethrow;
+    }
   }
 
-  Future<void> saveRefreshToken(String token) async {
-    AppLogger.d('Saving refresh token', tag: 'Storage', data: {'token': token});
-    await _box.write(_refreshTokenKey, token);
-  }
+  Future<void> saveAccessToken(String token) =>
+      _box.write(_accessTokenKey, token);
+
+  Future<void> saveRefreshToken(String token) =>
+      _box.write(_refreshTokenKey, token);
 
   Future<void> saveAuthTokens({
     String? accessToken,
     String? refreshToken,
   }) async {
-    final futures = <Future<void>>[];
-    
     if (accessToken != null && accessToken.isNotEmpty) {
-      futures.add(saveAccessToken(accessToken));
+      await saveAccessToken(accessToken);
     }
-    
-    if (AuthConfig.supportsRefreshToken && 
-        refreshToken != null && 
+    if (AuthConfig.supportsRefreshToken &&
+        refreshToken != null &&
         refreshToken.isNotEmpty) {
-      futures.add(saveRefreshToken(refreshToken));
+      await saveRefreshToken(refreshToken);
     }
-    
-    await Future.wait(futures);
   }
 
-  Future<void> saveCurrentUser(UserEntity user) async {
-    final userModel = UserModel.fromEntity(user);
-    AppLogger.d(
-      'Saving current user',
-      tag: 'Storage',
-      data: {'username': AppLogger.mask(userModel.username)},
-    );
-    await _box.write(_currentUserKey, userModel.toJson());
-  }
+  /// Profil disimpan tanpa token; token punya key tersendiri.
+  Future<void> saveCurrentUser(UserEntity user) =>
+      _box.write(_currentUserKey, UserModel.fromEntity(user).toJson());
 
-  String? getAccessToken() {
-    final token = _box.read(_accessTokenKey);
-    AppLogger.d(
-      'Reading access token',
-      tag: 'Storage',
-      data: {'state': AppLogger.tokenState(token)},
-    );
-    return token;
-  }
+  String? getAccessToken() => _readString(_accessTokenKey);
 
-  String? getRefreshToken() {
-    final token = _box.read(_refreshTokenKey);
-    AppLogger.d(
-      'Reading refresh token',
-      tag: 'Storage',
-      data: {'state': AppLogger.tokenState(token)},
-    );
-    return token;
-  }
+  String? getRefreshToken() => _readString(_refreshTokenKey);
 
   UserModel? getCurrentUser() {
-    final user = _box.read(_currentUserKey);
-    if (user is Map) {
-      AppLogger.d('Reading current user from storage', tag: 'Storage');
+    final user = _box.read<dynamic>(_currentUserKey);
+    if (user is! Map) return null;
+    try {
       return UserModel.fromJson(Map<String, dynamic>.from(user));
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
     }
-
-    return null;
   }
 
   bool hasAuthSession() {
-    final accessToken = getAccessToken();
-    final hasAccess = accessToken != null && accessToken.isNotEmpty;
-    
-    if (!AuthConfig.supportsRefreshToken) {
-      return hasAccess;
-    }
-    
-    final refreshToken = getRefreshToken();
-    final hasRefresh = refreshToken != null && refreshToken.isNotEmpty;
-    
-    return hasAccess && hasRefresh;
+    final hasAccess = getAccessToken()?.isNotEmpty == true;
+    if (!AuthConfig.supportsRefreshToken) return hasAccess;
+    return hasAccess && getRefreshToken()?.isNotEmpty == true;
   }
 
-  Future<void> removeAccessToken() async {
-    AppLogger.d('Removing access token', tag: 'Storage');
-    await _box.remove(_accessTokenKey);
-  }
+  Future<void> removeAccessToken() => _box.remove(_accessTokenKey);
 
-  Future<void> removeRefreshToken() async {
-    AppLogger.d('Removing refresh token', tag: 'Storage');
-    await _box.remove(_refreshTokenKey);
-  }
+  Future<void> removeRefreshToken() => _box.remove(_refreshTokenKey);
 
-  Future<void> removeCurrentUser() async {
-    AppLogger.d('Removing current user', tag: 'Storage');
-    await _box.remove(_currentUserKey);
-  }
+  Future<void> removeCurrentUser() => _box.remove(_currentUserKey);
 
   Future<void> removeAuthTokens() async {
-    final futures = <Future<void>>[removeAccessToken()];
-    
-    if (AuthConfig.supportsRefreshToken) {
-      futures.add(removeRefreshToken());
-    }
-    
-    await Future.wait(futures);
+    await Future.wait([removeAccessToken(), removeRefreshToken()]);
   }
 
   Future<void> clearSession() async {
@@ -134,5 +108,22 @@ class StorageService extends GetxService {
   Future<void> clearAll() async {
     AppLogger.w('Clearing all local storage values', tag: 'Storage');
     await _box.erase();
+  }
+
+  String? _readString(String key) {
+    final value = _box.read<dynamic>(key);
+    return value is String ? value : null;
+  }
+
+  /// Versi lama menyimpan token di dalam CURRENT_USER; hapus salinan itu.
+  Future<void> _scrubTokensFromStoredUser() async {
+    final user = _box.read<dynamic>(_currentUserKey);
+    if (user is Map &&
+        (user.containsKey('accessToken') || user.containsKey('refreshToken'))) {
+      final cleaned = Map<String, dynamic>.from(user)
+        ..remove('accessToken')
+        ..remove('refreshToken');
+      await _box.write(_currentUserKey, cleaned);
+    }
   }
 }

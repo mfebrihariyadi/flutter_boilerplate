@@ -1,6 +1,10 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:boilerplate/core/services/session_service.dart';
+
+import '../../../../core/components/app_dialog.dart';
+import '../../../../core/components/imagecachenetwork.dart';
+import '../../../../core/services/session_service.dart';
 
 class HomeView extends StatelessWidget {
   const HomeView({super.key});
@@ -39,10 +43,8 @@ class HomeView extends StatelessWidget {
                       ? 'Sesi aktif terdeteksi.'
                       : 'Selamat datang kembali, ${user.firstName} ${user.lastName}'
                             .trim(),
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: const Color(0xFF4E5D6C),
-                    height: 1.4,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(color: const Color(0xFF4E5D6C), height: 1.4),
                 ),
                 const SizedBox(height: 28),
                 Container(
@@ -68,7 +70,10 @@ class HomeView extends StatelessWidget {
                             backgroundColor: colorScheme.primaryContainer,
                             backgroundImage:
                                 user != null && user.image.isNotEmpty
-                                ? NetworkImage(user.image)
+                                ? CachedNetworkImageProvider(
+                                    user.image,
+                                    cacheManager: CustomCacheManager.instance,
+                                  )
                                 : null,
                             child: user == null || user.image.isEmpty
                                 ? Icon(
@@ -123,7 +128,15 @@ class HomeView extends StatelessWidget {
                 SizedBox(
                   height: 54,
                   child: ElevatedButton.icon(
-                    onPressed: sessionService.logout,
+                    onPressed: () async {
+                      final confirmed = await AppDialog.show(
+                        icon: const Icon(Icons.logout_rounded, size: 48),
+                        title: 'Logout',
+                        message: 'Keluar dari akun ini?',
+                        confirmText: 'Logout',
+                      );
+                      if (confirmed == true) await sessionService.logout();
+                    },
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF132238),
                       foregroundColor: Colors.white,

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
-import 'package:boilerplate/core/constants/app_constant.dart';
-import 'package:boilerplate/core/services/session_service.dart';
+
+import '../../../../core/constants/app_constant.dart';
+import '../../../../core/helpers/app_platform_helper.dart';
+import '../../../../core/services/session_service.dart';
 
 class SplashView extends StatelessWidget {
   const SplashView({super.key});
@@ -106,6 +108,8 @@ class SplashView extends StatelessWidget {
                         ],
                       ),
                     ),
+                    const SizedBox(height: 16),
+                    const _AppVersionText(),
                   ],
                 ),
               ),
@@ -113,6 +117,35 @@ class SplashView extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// Menampilkan versi terpasang; disembunyikan bila metadata gagal dibaca.
+class _AppVersionText extends StatefulWidget {
+  const _AppVersionText();
+
+  @override
+  State<_AppVersionText> createState() => _AppVersionTextState();
+}
+
+class _AppVersionTextState extends State<_AppVersionText> {
+  late final Future<String> _version = AppPlatformHelper().readAppInfo().then(
+    (info) => info.version,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<String>(
+      future: _version,
+      builder: (context, snapshot) {
+        final version = snapshot.data;
+        if (version == null) return const SizedBox(height: 20);
+        return Text(
+          'Versi $version',
+          style: Theme.of(context).textTheme.bodySmall,
+        );
+      },
     );
   }
 }

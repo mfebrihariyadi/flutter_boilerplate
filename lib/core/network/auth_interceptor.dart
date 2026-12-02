@@ -1,41 +1,58 @@
 import 'package:dio/dio.dart';
-import 'package:boilerplate/app/data/models/auth_tokens_model.dart';
-import 'package:boilerplate/core/constants/app_constant.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
-import 'package:boilerplate/core/constants/api_constant.dart';
-import 'package:boilerplate/core/services/storage_service.dart';
 
+import '../../app/data/models/auth_tokens_model.dart';
+import '../constants/api_constant.dart';
+import '../constants/app_constant.dart';
+import '../logger/app_logger.dart';
+import '../services/storage_service.dart';
+
+/// Menyisipkan bearer token dan menangani 401.
+///
+/// - Bila refresh token didukung ([AuthConfig.supportsRefreshToken]), token
+///   diperbarui lewat `POST /auth/refresh` (DummyJSON) lalu request diulang.
+///   Beberapa 401 bersamaan hanya memicu satu refresh.
+/// - Bila refresh tidak didukung atau gagal, [onUnauthorized] dipanggil satu
+///   kali untuk membersihkan sesi.
+/// - 401 dari request yang membawa token lama (sesi sudah berganti) tidak
+///   menghapus sesi baru; request cukup diulang dengan token terbaru.
 class AuthInterceptor extends Interceptor {
-  final StorageService _storageService;
-  final Dio _refreshClient = Dio(
-    BaseOptions(
-      baseUrl: ApiConstants.baseUrl,
-      connectTimeout: const Duration(seconds: 30),
-      receiveTimeout: const Duration(seconds: 30),
-      responseType: ResponseType.json,
-    ),
-  );
+  static const _retriedKey = 'retriedAfterUnauthorized';
+  static const refreshExpiresInMins = 30;
 
-  AuthInterceptor(this._storageService);
+  final StorageService _storageService;
+  final Future<void> Function() onUnauthorized;
+  final Dio _retryClient;
+
+  Future<AuthTokensModel>? _refreshing;
+  Future<void>? _invalidation;
+
+  AuthInterceptor(
+    this._storageService, {
+    required this.onUnauthorized,
+    Dio? retryClient,
+  }) : _retryClient =
+           retryClient ??
+           Dio(
+             BaseOptions(
+               baseUrl: ApiConstants.baseUrl,
+               connectTimeout: const Duration(
+                 seconds: AppConstant.connectionTimeout,
+               ),
+               receiveTimeout: const Duration(
+                 seconds: AppConstant.receiveTimeout,
+               ),
+               responseType: ResponseType.json,
+             ),
+           );
 
   @override
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    _removeAuthorization(options);
     final token = _storageService.getAccessToken();
-
-    if (_requiresAuthorization(options) && token != null && token.isNotEmpty) {
+    if (!_isPublic(options) && token != null && token.isNotEmpty) {
       options.headers['Authorization'] = 'Bearer $token';
-      AppLogger.d(
-        'Attached authorization header',
-        tag: 'AuthInterceptor',
-        data: {
-          'path': options.path,
-          'method': options.method,
-          'token': token,
-        },
-      );
     }
-
-    super.onRequest(options, handler);
+    handler.next(options);
   }
 
   @override
@@ -43,116 +60,122 @@ class AuthInterceptor extends Interceptor {
     DioException err,
     ErrorInterceptorHandler handler,
   ) async {
-    if (!_shouldAttemptRefresh(err)) {
-      AppLogger.w(
-        'Skipping token refresh for request error',
-        tag: 'AuthInterceptor',
-        data: {
-          'path': err.requestOptions.path,
-          'statusCode': err.response?.statusCode,
-        },
-      );
+    final options = err.requestOptions;
+    if (err.response?.statusCode != 401 ||
+        _isPublic(options) ||
+        options.extra[_retriedKey] == true) {
       handler.next(err);
       return;
     }
 
-    try {
-      AppLogger.w(
-        '401 received, attempting token refresh',
-        tag: 'AuthInterceptor',
-        data: {'path': err.requestOptions.path},
-      );
-      final tokens = await _refreshAuthTokens();
-      await _storageService.saveAuthTokens(
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-      );
-      AppLogger.i(
-        'Token refresh succeeded',
-        tag: 'AuthInterceptor',
-        data: {
-          'accessToken': tokens.accessToken,
-          'refreshToken': tokens.refreshToken,
-        },
-      );
+    final currentToken = _storageService.getAccessToken();
+    final sentHeader = options.headers['Authorization'];
 
-      final requestOptions = err.requestOptions;
-      if (tokens.accessToken != null) {
-        requestOptions.headers['Authorization'] = 'Bearer ${tokens.accessToken}';
-      }
-      requestOptions.extra['retriedWithRefresh'] = true;
+    // Token sudah berganti sejak request dikirim (mis. refresh paralel).
+    if (currentToken != null &&
+        currentToken.isNotEmpty &&
+        sentHeader != 'Bearer $currentToken') {
+      await _retry(options, currentToken, err, handler);
+      return;
+    }
 
-      AppLogger.d(
-        'Retrying original request after refresh',
-        tag: 'AuthInterceptor',
-        data: {
-          'path': requestOptions.path,
-          'method': requestOptions.method,
-        },
-      );
-      final response = await _refreshClient.fetch<dynamic>(requestOptions);
-      handler.resolve(response);
-    } catch (error, stackTrace) {
-      AppLogger.e(
-        'Token refresh failed, clearing stored auth tokens',
-        tag: 'AuthInterceptor',
-        error: error,
-        stackTrace: stackTrace,
-        data: {'path': err.requestOptions.path},
-      );
-      await _storageService.removeAuthTokens();
+    // Tidak ada sesi aktif: 401 milik sesi lama, jangan sentuh storage.
+    if (currentToken == null || currentToken.isEmpty) {
       handler.next(err);
+      return;
     }
-  }
 
-  bool _requiresAuthorization(RequestOptions options) {
-    final path = options.path;
-    return path != ApiConstants.login && path != ApiConstants.refreshToken;
-  }
-
-  bool _shouldAttemptRefresh(DioException err) {
-    if (!AuthConfig.supportsRefreshToken) {
-      return false;
+    final refreshToken = _storageService.getRefreshToken();
+    if (!AuthConfig.supportsRefreshToken ||
+        refreshToken == null ||
+        refreshToken.isEmpty) {
+      await _invalidate();
+      handler.next(err);
+      return;
     }
-    
-    final refreshToken = _storageService.getRefreshToken();
-    final path = err.requestOptions.path;
 
-    return err.response?.statusCode == 401 &&
-        refreshToken != null &&
-        refreshToken.isNotEmpty &&
-        path != ApiConstants.login &&
-        path != ApiConstants.refreshToken &&
-        err.requestOptions.extra['retriedWithRefresh'] != true;
+    final AuthTokensModel tokens;
+    try {
+      tokens = await (_refreshing ??= _refresh(refreshToken)
+          .whenComplete(() => _refreshing = null));
+    } catch (_) {
+      AppLogger.w(
+        'Token refresh failed, invalidating session',
+        tag: 'AuthInterceptor',
+        data: {'path': options.uri.path},
+      );
+      await _invalidate();
+      handler.next(err);
+      return;
+    }
+
+    await _retry(options, tokens.accessToken!, err, handler);
   }
 
-  Future<AuthTokensModel> _refreshAuthTokens() async {
-    final refreshToken = _storageService.getRefreshToken();
-
-    AppLogger.d(
-      'Requesting refreshed auth tokens',
-      tag: 'AuthInterceptor',
-      data: {
-        'refreshToken': refreshToken,
-        'expiresInMins': 30,
-      },
-    );
-
-    final response = await _refreshClient.post(
+  Future<AuthTokensModel> _refresh(String refreshToken) async {
+    AppLogger.i('401 received, refreshing token', tag: 'AuthInterceptor');
+    final response = await _retryClient.post<dynamic>(
       ApiConstants.refreshToken,
       data: {
-        if (refreshToken != null && refreshToken.isNotEmpty)
-          'refreshToken': refreshToken,
-        'expiresInMins': 30,
+        'refreshToken': refreshToken,
+        'expiresInMins': refreshExpiresInMins,
       },
     );
-
-    AppLogger.d(
-      'Received refresh token response',
-      tag: 'AuthInterceptor',
-      data: {'statusCode': response.statusCode},
+    final data = response.data;
+    if (data is! Map) {
+      throw const FormatException('Invalid refresh response');
+    }
+    final tokens = AuthTokensModel.fromJson(Map<String, dynamic>.from(data));
+    final accessToken = tokens.accessToken;
+    if (accessToken == null || accessToken.isEmpty) {
+      throw const FormatException('Refresh response has no access token');
+    }
+    await _storageService.saveAuthTokens(
+      accessToken: accessToken,
+      refreshToken: tokens.refreshToken,
     );
+    return tokens;
+  }
 
-    return AuthTokensModel.fromJson(response.data as Map<String, dynamic>);
+  Future<void> _retry(
+    RequestOptions options,
+    String token,
+    DioException original,
+    ErrorInterceptorHandler handler,
+  ) async {
+    _removeAuthorization(options);
+    options.headers['Authorization'] = 'Bearer $token';
+    options.extra[_retriedKey] = true;
+    try {
+      handler.resolve(await _retryClient.fetch<dynamic>(options));
+    } on DioException catch (retryError) {
+      handler.next(retryError);
+    } catch (_) {
+      handler.next(original);
+    }
+  }
+
+  Future<void> _invalidate() async {
+    try {
+      await (_invalidation ??= onUnauthorized().whenComplete(
+        () => _invalidation = null,
+      ));
+    } catch (_) {
+      // Request asal harus tetap selesai walau pembersihan sesi gagal.
+    }
+  }
+
+  static bool _isPublic(RequestOptions options) =>
+      ApiConstants.publicPaths.contains(options.uri.path);
+
+  static void _removeAuthorization(RequestOptions options) {
+    // Jangan pakai removeWhere: map header Dio bersifat case-insensitive dan
+    // removeWhere merusaknya sehingga penulisan berikutnya melempar TypeError.
+    final keys = options.headers.keys
+        .where((key) => key.toLowerCase() == 'authorization')
+        .toList(growable: false);
+    for (final key in keys) {
+      options.headers.remove(key);
+    }
   }
 }

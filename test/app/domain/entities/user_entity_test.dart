@@ -1,5 +1,5 @@
-import 'package:flutter_test/flutter_test.dart';
 import 'package:boilerplate/app/domain/entities/user_entity.dart';
+import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('UserEntity should hold correct data', () {

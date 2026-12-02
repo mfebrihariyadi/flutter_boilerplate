@@ -1,13 +1,17 @@
 import 'package:dio/dio.dart';
-import 'package:boilerplate/app/data/models/auth_tokens_model.dart';
-import 'package:boilerplate/app/data/models/user_model.dart';
-import 'package:boilerplate/core/logger/app_logger.dart';
-import 'package:boilerplate/core/constants/api_constant.dart';
+
+import '../../../core/constants/api_constant.dart';
+import '../../../core/logger/app_logger.dart';
+import '../models/auth_tokens_model.dart';
+import '../models/user_model.dart';
 
 abstract class AuthRemoteDatasource {
   Future<UserModel> login(String username, String password);
   Future<UserModel> getCurrentUser();
-  Future<AuthTokensModel> refreshToken({String? refreshToken, int? expiresInMins});
+  Future<AuthTokensModel> refreshToken({
+    String? refreshToken,
+    int? expiresInMins,
+  });
 }
 
 class AuthRemoteDatasourceImpl implements AuthRemoteDatasource {
@@ -20,7 +24,10 @@ class AuthRemoteDatasourceImpl implements AuthRemoteDatasource {
     AppLogger.d(
       'Calling login endpoint',
       tag: 'AuthDatasource',
-      data: {'endpoint': ApiConstants.login, 'username': AppLogger.mask(username)},
+      data: {
+        'endpoint': ApiConstants.login,
+        'username': AppLogger.mask(username),
+      },
     );
     final response = await client.post(
       ApiConstants.login,
@@ -28,7 +35,11 @@ class AuthRemoteDatasourceImpl implements AuthRemoteDatasource {
     );
 
     if (response.statusCode == 200) {
-      AppLogger.i('Login endpoint returned success', tag: 'AuthDatasource', data: {'statusCode': response.statusCode});
+      AppLogger.i(
+        'Login endpoint returned success',
+        tag: 'AuthDatasource',
+        data: {'statusCode': response.statusCode},
+      );
       return UserModel.fromJson(response.data as Map<String, dynamic>);
     }
 
@@ -38,12 +49,20 @@ class AuthRemoteDatasourceImpl implements AuthRemoteDatasource {
       data: {'statusCode': response.statusCode},
     );
 
-    throw DioException(requestOptions: response.requestOptions, response: response, type: DioExceptionType.badResponse);
+    throw DioException(
+      requestOptions: response.requestOptions,
+      response: response,
+      type: DioExceptionType.badResponse,
+    );
   }
 
   @override
   Future<UserModel> getCurrentUser() async {
-    AppLogger.d('Calling current user endpoint', tag: 'AuthDatasource', data: {'endpoint': ApiConstants.currentUser});
+    AppLogger.d(
+      'Calling current user endpoint',
+      tag: 'AuthDatasource',
+      data: {'endpoint': ApiConstants.currentUser},
+    );
     final response = await client.get(ApiConstants.currentUser);
 
     if (response.statusCode == 200) {
@@ -61,11 +80,18 @@ class AuthRemoteDatasourceImpl implements AuthRemoteDatasource {
       data: {'statusCode': response.statusCode},
     );
 
-    throw DioException(requestOptions: response.requestOptions, response: response, type: DioExceptionType.badResponse);
+    throw DioException(
+      requestOptions: response.requestOptions,
+      response: response,
+      type: DioExceptionType.badResponse,
+    );
   }
 
   @override
-  Future<AuthTokensModel> refreshToken({String? refreshToken, int? expiresInMins}) async {
+  Future<AuthTokensModel> refreshToken({
+    String? refreshToken,
+    int? expiresInMins,
+  }) async {
     final payload = <String, dynamic>{
       'refreshToken': refreshToken?.isNotEmpty == true ? refreshToken : null,
       'expiresInMins': expiresInMins,
@@ -78,7 +104,10 @@ class AuthRemoteDatasourceImpl implements AuthRemoteDatasource {
       data: {'endpoint': ApiConstants.refreshToken, 'payload': payload},
     );
 
-    final response = await client.post(ApiConstants.refreshToken, data: payload);
+    final response = await client.post(
+      ApiConstants.refreshToken,
+      data: payload,
+    );
 
     if (response.statusCode == 200) {
       AppLogger.i(
@@ -95,6 +124,10 @@ class AuthRemoteDatasourceImpl implements AuthRemoteDatasource {
       data: {'statusCode': response.statusCode},
     );
 
-    throw DioException(requestOptions: response.requestOptions, response: response, type: DioExceptionType.badResponse);
+    throw DioException(
+      requestOptions: response.requestOptions,
+      response: response,
+      type: DioExceptionType.badResponse,
+    );
   }
 }
